@@ -547,9 +547,7 @@ Roda os 7 algoritmos em cada caso da pasta `casos/` (`caso1`, `caso_ociosidade`,
 
 - `out/<caso>_<ALG>.png`: Gantt de cada algoritmo;
 - `out/<caso>_<ALG>.log`: log, tabela e resumo de cada algoritmo;
-- `out/<caso>_comparacao.txt`: tabela comparativa dos 7 algoritmos;
-- `docs/RESULTADOS.md`: tabelas comparativas em Markdown, com os destaques de cada caso e uma análise de
-  como o quantum (no RR) e a granularidade (no CFS) mudam as métricas.
+- `out/<caso>_comparacao.txt`: tabela comparativa dos 7 algoritmos.
 
 ---
 
