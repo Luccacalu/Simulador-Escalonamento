@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from algorithms import ALGORITHMS, CFS, Lottery, make_algorithm
+from algorithms import ALGORITHMS, peso_cfs, bilhetes, resolver_nome
 from simulator import simulate
 from metrics import individual_metrics, global_metrics
 from models import Process
@@ -19,7 +19,7 @@ def run(caso: str, alg: str, **override):
     cfg = load_input(str(CASOS / caso))
     for k, v in override.items():
         setattr(cfg, k, v)
-    result = simulate(cfg.processes, make_algorithm(alg, cfg.quantum, cfg.granularity, cfg.seed), cfg.overhead)
+    result = simulate(cfg.processes, alg, cfg.quantum, cfg.overhead, cfg.granularity, cfg.seed)
     table = individual_metrics(result.finished)
     return result, table, global_metrics(table, result)
 
@@ -33,8 +33,8 @@ def drawing(result) -> str:
 def from_list(spec, **kw):
     """Roda uma lista [(id, chegada, execucao, prioridade, deadline)] sem passar por JSON."""
     procs = [Process(i, a, b, deadline=d, priority=p) for i, a, b, p, d in spec]
-    alg = make_algorithm(kw.pop("alg"), kw.pop("quantum", 2), kw.pop("granularity", 1), kw.pop("seed", 42))
-    result = simulate(procs, alg, kw.pop("overhead", 0))
+    result = simulate(procs, kw.pop("alg"), kw.pop("quantum", 2), kw.pop("overhead", 0),
+                      kw.pop("granularity", 1), kw.pop("seed", 42))
     return result, individual_metrics(result.finished)
 
 
@@ -165,8 +165,8 @@ def test_quantum_maior_que_burst_nao_preempta():
 
 
 def test_cfs_peso_e_alternancia():
-    assert CFS.weight(1) == 1.0
-    assert CFS.weight(3) == pytest.approx(1.25 ** 2)
+    assert peso_cfs(1) == 1.0
+    assert peso_cfs(3) == pytest.approx(1.25 ** 2)
     # mesma prioridade e chegada: alternam a cada u.t. (fatia emerge do reequilíbrio dos vruntimes)
     result, _ = from_list([("A", 0, 3, 1, None), ("B", 0, 3, 1, None)], alg="CFS")
     assert drawing(result) == "ABABAB"
@@ -197,11 +197,11 @@ def test_cfs_so_cobra_sobrecarga_ao_trocar_de_processo(caso):
 # --------- LOTERIA (algoritmo autoral)
 
 def test_loteria_bilhetes_por_prioridade():
-    def bilhetes(prio):
-        return Lottery.tickets(Process("X", 0, 1, priority=prio))
-    assert [bilhetes(p) for p in (1, 2, 4, 10)] == [100, 50, 25, 10]
-    assert bilhetes(60) == 1 and bilhetes(1000) == 1       # mínimo de 1 bilhete
-    assert bilhetes(None) == 100                            # sem prioridade conta como prioridade 1
+    def tickets(prio):
+        return bilhetes(Process("X", 0, 1, priority=prio))
+    assert [tickets(p) for p in (1, 2, 4, 10)] == [100, 50, 25, 10]
+    assert tickets(60) == 1 and tickets(1000) == 1         # mínimo de 1 bilhete
+    assert tickets(None) == 100                             # sem prioridade conta como prioridade 1
 
 
 def test_loteria_exemplo_da_documentacao():
@@ -255,7 +255,7 @@ def test_edf_e_prioridade_exigem_atributos():
     procs = [Process("A", 0, 2, priority=None, deadline=None)]
     for nome in ("EDF", "PRIORITY"):
         with pytest.raises(ValueError):
-            simulate(procs, make_algorithm(nome, 2), 1)
+            simulate(procs, nome, 2, 1)
 
 
 def test_estouro_de_deadline():
@@ -271,17 +271,17 @@ def test_processo_sem_deadline_nao_estoura():
 
 
 def test_nomes_e_apelidos():
-    assert make_algorithm("fifo").name == "FCFS"
-    assert make_algorithm("autoral").name == "LOTERIA"
-    assert make_algorithm("rr").name == "RR"
+    assert resolver_nome("fifo") == "FCFS"
+    assert resolver_nome("autoral") == "LOTERIA"
+    assert resolver_nome("rr") == "RR"
     with pytest.raises(ValueError, match="desconhecido"):
-        make_algorithm("LIFO")
+        resolver_nome("LIFO")
 
 
 def test_simulacao_nao_altera_a_entrada_e_e_deterministica():
     cfg = load_input(str(CASOS / "caso_prova.json"))
-    a = simulate(cfg.processes, make_algorithm("RR", 2), 1)
-    b = simulate(cfg.processes, make_algorithm("RR", 2), 1)
+    a = simulate(cfg.processes, "RR", 2, 1)
+    b = simulate(cfg.processes, "RR", 2, 1)
     assert a.timeline == b.timeline
     assert all(p.start_time is None and p.remaining_time == p.burst_time for p in cfg.processes)
 
@@ -303,7 +303,7 @@ def test_propriedades_com_entradas_aleatorias():
                  for i in range(rng.randint(1, 8))]
         quantum, overhead = rng.randint(1, 5), rng.randint(0, 3)
         for nome in ALGORITHMS:
-            result = simulate(procs, make_algorithm(nome, quantum), overhead)
+            result = simulate(procs, nome, quantum, overhead)
             table = individual_metrics(result.finished)
             g = global_metrics(table, result)
             assert len(table) == len(procs)

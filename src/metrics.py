@@ -14,7 +14,7 @@ class IndividualMetric:
     start_time: int             # primeira vez que usou a CPU
     completion_time: int
     response_time: int          # início - chegada
-    turnaround_time: int        # término - chegada  (é o "tempo de resposta")
+    turnaround_time: int        # término - chegada
     waiting_time: int           # turnaround - execução
     deadline_ok: bool | None    # None se o processo não tem deadline
 
@@ -36,6 +36,7 @@ class GlobalMetrics:
 
 
 def individual_metrics(finished: list[Process]) -> list[IndividualMetric]:
+    """Uma linha da tabela por processo, ordenada por chegada (empate: id)."""
     table = []
     for p in sorted(finished, key=lambda p: (p.arrival_time, p.id)):
         turnaround = p.completion_time - p.arrival_time
@@ -56,11 +57,15 @@ def individual_metrics(finished: list[Process]) -> list[IndividualMetric]:
 
 
 def global_metrics(table: list[IndividualMetric], result: Result) -> GlobalMetrics:
+    """Médias, throughput, % de CPU ociosa e sobrecarga, preempções."""
     n = len(table)
-    total = len(result.timeline)
+    total = len(result.timeline)   # cada Slot é 1 u.t., então o tamanho da lista é o tempo total
     idle = sum(1 for s in result.timeline if s.kind == "idle")
     over = sum(1 for s in result.timeline if s.kind == "overhead")
-    pct = lambda x: 100.0 * x / total if total else 0.0
+
+    def percent(x):
+        return 100.0 * x / total if total else 0.0
+
     return GlobalMetrics(
         average_turnaround_time=sum(m.turnaround_time for m in table) / n,
         average_waiting_time=sum(m.waiting_time for m in table) / n,
@@ -70,8 +75,8 @@ def global_metrics(table: list[IndividualMetric], result: Result) -> GlobalMetri
         total_time=total,
         idle_time=idle,
         overhead_time=over,
-        idle_percent=pct(idle),
-        overhead_percent=pct(over),
-        idle_with_overhead_percent=pct(idle + over),
+        idle_percent=percent(idle),
+        overhead_percent=percent(over),
+        idle_with_overhead_percent=percent(idle + over),
         preemptions=result.switches,
     )

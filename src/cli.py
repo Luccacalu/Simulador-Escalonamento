@@ -9,7 +9,7 @@ import os
 import sys
 import time
 
-from algorithms import ALGORITHMS, make_algorithm
+from algorithms import ALGORITHMS, resolver_nome
 from simulator import simulate
 from metrics import individual_metrics, global_metrics
 from io_utils import (load_input, check_config, format_table, format_intervals, format_summary,
@@ -18,6 +18,7 @@ from gantt import draw_gantt
 
 
 def _with_suffix(path: str, alg: str) -> str:
+    """out/caso1.png + RR -> out/caso1_RR.png (usado no modo ALL)."""
     base, ext = os.path.splitext(path)
     return f"{base}_{alg}{ext}"
 
@@ -29,37 +30,38 @@ def _ensure_dir(path: str) -> None:
 
 def run_one(cfg, alg_name, gantt, log, delay_ms, many):
     """Simula um algoritmo, imprime o relatório e grava Gantt/log. Devolve (nome, métricas globais)."""
-    alg = make_algorithm(alg_name, cfg.quantum, cfg.granularity, cfg.seed)
-    result = simulate(cfg.processes, alg, cfg.overhead)
+    nome = resolver_nome(alg_name)
+    result = simulate(cfg.processes, nome, cfg.quantum, cfg.overhead, cfg.granularity, cfg.seed)
     table = individual_metrics(result.finished)
     summary = global_metrics(table, result)
 
+    # cabeçalho com os parâmetros que valem para este algoritmo
     params = [f"quantum={cfg.quantum}", f"sobrecarga={cfg.overhead}"]
-    if alg.name == "CFS":
+    if nome == "CFS":
         params.append(f"granularidade={cfg.granularity}")
-    if alg.name == "LOTERIA":
+    if nome == "LOTERIA":
         params.append(f"seed={cfg.seed}")
     header = "  ".join(params)
-    report = "\n\n".join([f"=== {alg.name} ===\n{header}", format_table(table),
+    report = "\n\n".join([f"=== {nome} ===\n{header}", format_table(table),
                           format_intervals(result), format_summary(summary)])
 
     if delay_ms:  # modo passo a passo: mostra cada evento com atraso, depois o relatório
-        print(f"\n=== {alg.name} (passo a passo) ===")
+        print(f"\n=== {nome} (passo a passo) ===")
         for line in timeline_lines(result, with_queue=True):
             print(line, flush=True)
             time.sleep(delay_ms / 1000)
     print("\n" + report + "\n")
 
     if gantt:
-        out = _with_suffix(gantt, alg.name) if many else gantt
+        out = _with_suffix(gantt, nome) if many else gantt
         _ensure_dir(out)
-        draw_gantt(result, f"Gantt - {alg.name} ({header.replace('  ', ', ')})", out)
+        draw_gantt(result, f"Gantt - {nome} ({header.replace('  ', ', ')})", out)
         print(f"Gantt salvo em {out}")
     if log:
-        out = _with_suffix(log, alg.name) if many else log
+        out = _with_suffix(log, nome) if many else log
         write_log(out, timeline_lines(result), report)
         print(f"Log salvo em {out}")
-    return alg.name, summary
+    return nome, summary
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
 
+    # 1) lê o JSON e aplica as sobrescritas da linha de comando
     try:
         cfg = load_input(args.input)
         for attr, value in (("quantum", args.quantum), ("overhead", args.overhead),
@@ -92,6 +95,7 @@ def main(argv=None) -> int:
         print(f"Erro: {e}", file=sys.stderr)
         return 1
 
+    # 2) roda um algoritmo (ou os 7, com ALL)
     names = list(ALGORITHMS) if args.alg.upper() == "ALL" else [args.alg.upper()]
     many = len(names) > 1
     results = []
@@ -104,6 +108,7 @@ def main(argv=None) -> int:
                 return 1
             print(f"Aviso: {n} ignorado ({e})", file=sys.stderr)  # ALL segue com os demais
 
+    # 3) no modo ALL, imprime a comparação
     if not results:
         return 1
     if many:

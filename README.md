@@ -21,8 +21,8 @@ calcula as métricas de cada processo e do sistema. Guia de uso completo em [ins
 | `src/cli.py` | lê os argumentos, roda os algoritmos e imprime/grava os resultados |
 | `src/io_utils.py` | lê e valida o JSON; monta a tabela, o resumo e o log |
 | `src/models.py` | estruturas de dados: processo, unidade de tempo da linha do tempo e resultado |
-| `src/algorithms.py` | os 7 algoritmos de escalonamento (uma classe para cada) |
-| `src/simulator.py` | o laço da simulação: fila de prontos, sobrecarga de contexto e CPU ociosa |
+| `src/algorithms.py` | as regras dos 7 algoritmos: quem executa (`escolher`) e por quanto tempo (`tamanho_da_fatia`) |
+| `src/simulator.py` | o laço da simulação (igual para todos os algoritmos): fila de prontos, sobrecarga de contexto e CPU ociosa |
 | `src/metrics.py` | cálculo das métricas individuais e globais |
 | `src/gantt.py` | desenho do Gráfico de Gantt (com o turnaround médio no título) |
 | `casos/` | exemplos de entrada em JSON |

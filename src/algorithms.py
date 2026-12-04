@@ -1,188 +1,89 @@
-"""Algoritmos de escalonamento.
+"""Regras dos 7 algoritmos de escalonamento.
 
-Cada algoritmo decide duas coisas:
-    - pick(ready, t): qual processo da fila de prontos executa agora (sem efeitos colaterais,
-                      exceto na LOTERIA, que consome um sorteio a cada chamada);
-    - slice_for(p):   por quantas unidades de tempo ele executa antes de a CPU reavaliar.
+Cada algoritmo responde a duas perguntas:
+    1. escolher(): quem da fila de prontos executa agora?
+    2. tamanho_da_fatia(): por quantas unidades de tempo ele executa antes de a CPU decidir de novo?
 
-Regras de sobrecarga (aplicadas pelo simulador, ver simulator.py):
-    - não preemptivos (FCFS, SJF): rodam até o fim, sem sobrecarga;
-    - preemptivos com quantum (RR, PRIORITY, EDF, LOTERIA): ao fim de cada quantum, se o processo
-      não terminou, paga-se a sobrecarga, mesmo que o mesmo processo continue (charge_same=True);
-    - CFS: fatia curta (granularidade); só paga sobrecarga ao trocar de processo (charge_same=False);
-    - quando um processo termina, ou no primeiro despacho, não há sobrecarga.
+O laço que repete isso (fila, sobrecarga, CPU ociosa) está em simulator.py.
+
+Resumo:
+    FCFS      menor chegada; roda até o fim (não preemptivo)
+    SJF       menor tempo de execução total; roda até o fim (não preemptivo)
+    RR        primeiro da fila; roda um quantum
+    PRIORITY  menor número de prioridade (1 = maior); roda um quantum
+    EDF       menor deadline; roda um quantum
+    CFS       menor vruntime; roda 1 fatia granular (padrão 1 u.t.)
+    LOTERIA   sorteio ponderado por bilhetes (autoral); roda um quantum
+Em todos, empate = quem chegou primeiro (e, persistindo, quem está antes na fila).
 """
-import random
 
-from models import Process
-
-
-class SchedulingAlgorithm:
-    name = "BASE"
-    preemptive = False
-    charge_same = True  # cobra sobrecarga ao fim do quantum mesmo se o próximo for o mesmo processo
-
-    def __init__(self, quantum: int = 2) -> None:
-        self.quantum = quantum
-
-    def validate(self, processes: list[Process]) -> None:
-        """Levanta ValueError se faltar algum atributo exigido pelo algoritmo."""
-
-    def pick(self, ready: list[Process], t: int) -> Process:
-        raise NotImplementedError
-
-    def slice_for(self, p: Process) -> int:
-        return self.quantum if self.preemptive else p.remaining_time
-
-    # chamado quando um processo entra na fila de prontos pela primeira vez (CFS usa)
-    def on_arrival(self, p: Process, t: int) -> None:
-        pass
-
-    # chamado depois de cada unidade executada (CFS usa)
-    def on_run(self, p: Process, units: int) -> None:
-        pass
-
-
-def _first_min(ready: list[Process], key) -> Process:
-    # min() devolve o primeiro mínimo: empates são resolvidos pela ordem da fila
-    return min(ready, key=key)
-
-
-class FCFS(SchedulingAlgorithm):
-    """FIFO / FCFS não preemptivo: quem chegou primeiro executa até o fim."""
-    name = "FCFS"
-
-    def pick(self, ready, t):
-        return _first_min(ready, lambda p: p.arrival_time)
-
-
-class SJF(SchedulingAlgorithm):
-    """Não preemptivo: entre os prontos, o menor tempo de execução total."""
-    name = "SJF"
-
-    def pick(self, ready, t):
-        return _first_min(ready, lambda p: (p.burst_time, p.arrival_time))
-
-
-class RoundRobin(SchedulingAlgorithm):
-    """Fila circular: o primeiro da fila executa um quantum e volta para o fim."""
-    name = "RR"
-    preemptive = True
-
-    def pick(self, ready, t):
-        return ready[0]
-
-
-class Priority(SchedulingAlgorithm):
-    """Prioridade preemptiva (1 = maior prioridade). Reavalia a cada quantum."""
-    name = "PRIORITY"
-    preemptive = True
-
-    def validate(self, processes):
-        for p in processes:
-            if p.priority is None:
-                raise ValueError(f"Processo {p.id} sem prioridade (obrigatória no algoritmo PRIORITY)")
-
-    def pick(self, ready, t):
-        return _first_min(ready, lambda p: (p.priority, p.arrival_time))
-
-
-class EDF(SchedulingAlgorithm):
-    """Earliest Deadline First: menor deadline. Reavalia a cada quantum."""
-    name = "EDF"
-    preemptive = True
-
-    def validate(self, processes):
-        for p in processes:
-            if p.deadline is None:
-                raise ValueError(f"Processo {p.id} sem deadline (obrigatório no algoritmo EDF)")
-
-    def pick(self, ready, t):
-        return _first_min(ready, lambda p: (p.deadline, p.arrival_time))
-
-
-class CFS(SchedulingAlgorithm):
-    """CFS-Sim: menor vruntime executa; vruntime += Δt * 1.25^(prioridade-1).
-
-    - ao chegar: vruntime = tempo atual;
-    - sem quantum fixo: a fatia é `granularity` (padrão 1 u.t.) e a preempção acontece assim que
-      outro processo tem vruntime menor (a fatia efetiva "emerge" do reequilíbrio dos vruntimes);
-    - sobrecarga só quando troca de processo.
-    """
-    name = "CFS"
-    preemptive = True
-    charge_same = False
-
-    def __init__(self, quantum: int = 2, granularity: int = 1) -> None:
-        super().__init__(quantum)
-        self.granularity = granularity
-
-    @staticmethod
-    def weight(priority: int | None) -> float:
-        return 1.25 ** ((priority if priority is not None else 1) - 1)
-
-    def slice_for(self, p):
-        return self.granularity
-
-    def on_arrival(self, p, t):
-        p.vruntime = float(t)
-
-    def on_run(self, p, units):
-        p.vruntime += units * self.weight(p.priority)
-
-    def pick(self, ready, t):
-        return _first_min(ready, lambda p: (p.vruntime, p.arrival_time))
-
-
-class Lottery(SchedulingAlgorithm):
-    """Algoritmo autoral: escalonamento por loteria.
-
-    - cada processo recebe bilhetes: 100 // prioridade (prioridade 1 = 100 bilhetes, 2 = 50,
-      4 = 25, ...; mínimo 1). Sem prioridade, conta como prioridade 1;
-    - a cada quantum, sorteia-se um bilhete entre todos os da fila de prontos e o dono executa;
-    - quem tem mais bilhetes ganha mais vezes, mas todo processo pronto tem chance (sem inanição);
-    - o sorteio usa a semente (`--seed` ou `seed` do JSON): mesma semente, mesmo resultado.
-    """
-    name = "LOTERIA"
-    preemptive = True
-    TICKETS_BASE = 100
-
-    def __init__(self, quantum: int = 2, seed: int = 42) -> None:
-        super().__init__(quantum)
-        self.rng = random.Random(seed)
-
-    @classmethod
-    def tickets(cls, p: Process) -> int:
-        return max(1, cls.TICKETS_BASE // (p.priority or 1))
-
-    def pick(self, ready, t):
-        sorteado = self.rng.randrange(sum(self.tickets(p) for p in ready))  # bilhete vencedor
-        for p in ready:
-            sorteado -= self.tickets(p)
-            if sorteado < 0:
-                return p
-
-
-# os 7 algoritmos do trabalho, na ordem usada pelo modo ALL
-ALGORITHMS = {
-    "FCFS": FCFS,
-    "SJF": SJF,
-    "RR": RoundRobin,
-    "PRIORITY": Priority,
-    "EDF": EDF,
-    "CFS": CFS,
-    "LOTERIA": Lottery,
-}
+# os 7 algoritmos na ordem usada pelo modo ALL
+ALGORITHMS = ["FCFS", "SJF", "RR", "PRIORITY", "EDF", "CFS", "LOTERIA"]
 ALIASES = {"FIFO": "FCFS", "AUTORAL": "LOTERIA"}
 
+TICKETS_BASE = 100  # LOTERIA: bilhetes = 100 // prioridade
 
-def make_algorithm(name: str, quantum: int = 2, granularity: int = 1, seed: int = 42) -> SchedulingAlgorithm:
-    key = ALIASES.get(name.upper(), name.upper())
-    if key not in ALGORITHMS:
-        opcoes = ", ".join(list(ALGORITHMS) + list(ALIASES))
-        raise ValueError(f"Algoritmo desconhecido: {name}. Opções: {opcoes} ou ALL")
-    if key == "CFS":
-        return CFS(quantum=quantum, granularity=granularity)
-    if key == "LOTERIA":
-        return Lottery(quantum=quantum, seed=seed)
-    return ALGORITHMS[key](quantum=quantum)
+
+def resolver_nome(nome: str) -> str:
+    """Converte para maiúsculas e troca apelidos (FIFO, AUTORAL) pelo nome oficial."""
+    chave = ALIASES.get(nome.upper(), nome.upper())
+    if chave not in ALGORITHMS:
+        opcoes = ", ".join(ALGORITHMS + list(ALIASES))
+        raise ValueError(f"Algoritmo desconhecido: {nome}. Opções: {opcoes} ou ALL")
+    return chave
+
+
+def validar(nome: str, processos: list) -> None:
+    """EDF precisa de deadline e PRIORITY precisa de prioridade em todos os processos."""
+    for p in processos:
+        if nome == "PRIORITY" and p.priority is None:
+            raise ValueError(f"Processo {p.id} sem prioridade (obrigatória no algoritmo PRIORITY)")
+        if nome == "EDF" and p.deadline is None:
+            raise ValueError(f"Processo {p.id} sem deadline (obrigatório no algoritmo EDF)")
+
+
+def peso_cfs(priority: int | None) -> float:
+    """w(prioridade) = 1.25 ** (prioridade - 1). Prioridade 1 pesa 1.0; prioridade 3 pesa 1.5625."""
+    return 1.25 ** ((priority if priority is not None else 1) - 1)
+
+
+def bilhetes(p) -> int:
+    """LOTERIA: 100 // prioridade (prio 1 = 100, 2 = 50, 4 = 25...), mínimo 1. Sem prioridade = prio 1."""
+    return max(1, TICKETS_BASE // (p.priority or 1))
+
+
+def escolher(nome: str, prontos: list, rng) -> object:
+    """Devolve o processo da fila de prontos que vai executar.
+
+    min() devolve o primeiro mínimo, então um empate é resolvido pela ordem da fila.
+    `rng` (random.Random com a semente) só é usado na LOTERIA.
+    """
+    if nome == "FCFS":
+        return min(prontos, key=lambda p: p.arrival_time)
+    if nome == "SJF":
+        return min(prontos, key=lambda p: (p.burst_time, p.arrival_time))
+    if nome == "RR":
+        return prontos[0]
+    if nome == "PRIORITY":
+        return min(prontos, key=lambda p: (p.priority, p.arrival_time))
+    if nome == "EDF":
+        return min(prontos, key=lambda p: (p.deadline, p.arrival_time))
+    if nome == "CFS":
+        return min(prontos, key=lambda p: (p.vruntime, p.arrival_time))
+
+    # LOTERIA: sorteia um número entre 0 e (total de bilhetes - 1) e anda pela fila
+    # descontando os bilhetes de cada processo até achar o dono do bilhete sorteado.
+    sorteado = rng.randrange(sum(bilhetes(p) for p in prontos))
+    for p in prontos:
+        sorteado -= bilhetes(p)
+        if sorteado < 0:
+            return p
+
+
+def tamanho_da_fatia(nome: str, p, quantum: int, granularity: int) -> int:
+    """Quantas u.t. o processo escolhido executa antes de a CPU decidir de novo."""
+    if nome in ("FCFS", "SJF"):   # não preemptivos: rodam até terminar
+        return p.remaining_time
+    if nome == "CFS":             # sem quantum fixo: fatia curta, a preempção "emerge" dos vruntimes
+        return granularity
+    return quantum                # RR, PRIORITY, EDF, LOTERIA
