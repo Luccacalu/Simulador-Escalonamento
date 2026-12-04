@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from cli import main
 
-CASOS = ["caso1", "caso_ociosidade", "caso_professor"]
+CASOS = ["caso1", "caso_ociosidade", "caso_prova"]
 
 
 def main_saidas():
