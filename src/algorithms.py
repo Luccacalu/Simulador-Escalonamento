@@ -1,16 +1,19 @@
 """Algoritmos de escalonamento.
 
 Cada algoritmo decide duas coisas:
-    - pick(ready, t): qual processo da fila de prontos executa agora (função pura, sem efeitos);
+    - pick(ready, t): qual processo da fila de prontos executa agora (sem efeitos colaterais,
+                      exceto na LOTERIA, que consome um sorteio a cada chamada);
     - slice_for(p):   por quantas unidades de tempo ele executa antes de a CPU reavaliar.
 
-Regras de sobrecarga:
+Regras de sobrecarga (aplicadas pelo simulador, ver simulator.py):
     - não preemptivos (FCFS, SJF): rodam até o fim, sem sobrecarga;
-    - preemptivos com quantum (RR, Priority, EDF, AGING): ao fim de cada quantum, se o processo
-    não terminou, paga-se a sobrecarga, mesmo que o mesmo processo continue (charge_same=True);
-    - CFS: fatia curta (granularidade); só paga sobrecarga ao trocar de processo (charge_same=False).
+    - preemptivos com quantum (RR, PRIORITY, EDF, LOTERIA): ao fim de cada quantum, se o processo
+      não terminou, paga-se a sobrecarga, mesmo que o mesmo processo continue (charge_same=True);
+    - CFS: fatia curta (granularidade); só paga sobrecarga ao trocar de processo (charge_same=False);
     - quando um processo termina, ou no primeiro despacho, não há sobrecarga.
 """
+import random
+
 from models import Process
 
 
@@ -21,6 +24,9 @@ class SchedulingAlgorithm:
 
     def __init__(self, quantum: int = 2) -> None:
         self.quantum = quantum
+
+    def validate(self, processes: list[Process]) -> None:
+        """Levanta ValueError se faltar algum atributo exigido pelo algoritmo."""
 
     def pick(self, ready: list[Process], t: int) -> Process:
         raise NotImplementedError
@@ -38,11 +44,12 @@ class SchedulingAlgorithm:
 
 
 def _first_min(ready: list[Process], key) -> Process:
-    # min() devolve o primeiro mínimo: empates são resolvidos pela ordem da fila (estável)
+    # min() devolve o primeiro mínimo: empates são resolvidos pela ordem da fila
     return min(ready, key=key)
 
 
 class FCFS(SchedulingAlgorithm):
+    """FIFO / FCFS não preemptivo: quem chegou primeiro executa até o fim."""
     name = "FCFS"
 
     def pick(self, ready, t):
@@ -71,31 +78,35 @@ class Priority(SchedulingAlgorithm):
     name = "PRIORITY"
     preemptive = True
 
-    def pick(self, ready, t):
-        for p in ready:
+    def validate(self, processes):
+        for p in processes:
             if p.priority is None:
                 raise ValueError(f"Processo {p.id} sem prioridade (obrigatória no algoritmo PRIORITY)")
+
+    def pick(self, ready, t):
         return _first_min(ready, lambda p: (p.priority, p.arrival_time))
 
 
 class EDF(SchedulingAlgorithm):
-    """Earliest Deadline First: menor deadline absoluto (chegada + deadline). Reavalia a cada quantum."""
+    """Earliest Deadline First: menor deadline. Reavalia a cada quantum."""
     name = "EDF"
     preemptive = True
 
-    def pick(self, ready, t):
-        for p in ready:
+    def validate(self, processes):
+        for p in processes:
             if p.deadline is None:
                 raise ValueError(f"Processo {p.id} sem deadline (obrigatório no algoritmo EDF)")
-        return _first_min(ready, lambda p: (p.new_deadline, p.arrival_time))
+
+    def pick(self, ready, t):
+        return _first_min(ready, lambda p: (p.deadline, p.arrival_time))
 
 
 class CFS(SchedulingAlgorithm):
     """CFS-Sim: menor vruntime executa; vruntime += Δt * 1.25^(prioridade-1).
 
     - ao chegar: vruntime = tempo atual;
-    - fatia = `granularity` (1 u.t.), então a preempção acontece assim que outro processo
-      tem vruntime menor (a fatia efetiva "emerge" do reequilíbrio);
+    - sem quantum fixo: a fatia é `granularity` (padrão 1 u.t.) e a preempção acontece assim que
+      outro processo tem vruntime menor (a fatia efetiva "emerge" do reequilíbrio dos vruntimes);
     - sobrecarga só quando troca de processo.
     """
     name = "CFS"
@@ -123,26 +134,36 @@ class CFS(SchedulingAlgorithm):
         return _first_min(ready, lambda p: (p.vruntime, p.arrival_time))
 
 
-class Aging(SchedulingAlgorithm):
-    """Algoritmo autoral: SRTF com envelhecimento (aging).
+class Lottery(SchedulingAlgorithm):
+    """Algoritmo autoral: escalonamento por loteria.
 
-    Pontuação = tempo restante - 0.5 * tempo que o processo já passou sem executar.
-    Vence a menor pontuação. Favorece jobs curtos (bom turnaround médio, como SRTF), mas quem
-    espera muito vai "ficando mais curto" na pontuação, o que evita inanição de jobs longos.
-    Reavalia a cada quantum.
+    - cada processo recebe bilhetes: 100 // prioridade (prioridade 1 = 100 bilhetes, 2 = 50,
+      4 = 25, ...; mínimo 1). Sem prioridade, conta como prioridade 1;
+    - a cada quantum, sorteia-se um bilhete entre todos os da fila de prontos e o dono executa;
+    - quem tem mais bilhetes ganha mais vezes, mas todo processo pronto tem chance (sem inanição);
+    - o sorteio usa a semente (`--seed` ou `seed` do JSON): mesma semente, mesmo resultado.
     """
-    name = "AGING"
+    name = "LOTERIA"
     preemptive = True
-    AGING_FACTOR = 0.5
+    TICKETS_BASE = 100
+
+    def __init__(self, quantum: int = 2, seed: int = 42) -> None:
+        super().__init__(quantum)
+        self.rng = random.Random(seed)
+
+    @classmethod
+    def tickets(cls, p: Process) -> int:
+        return max(1, cls.TICKETS_BASE // (p.priority or 1))
 
     def pick(self, ready, t):
-        def score(p: Process):
-            executed = p.burst_time - p.remaining_time
-            waited = (t - p.arrival_time) - executed
-            return (p.remaining_time - self.AGING_FACTOR * waited, p.arrival_time)
-        return _first_min(ready, score)
+        sorteado = self.rng.randrange(sum(self.tickets(p) for p in ready))  # bilhete vencedor
+        for p in ready:
+            sorteado -= self.tickets(p)
+            if sorteado < 0:
+                return p
 
 
+# os 7 algoritmos do trabalho, na ordem usada pelo modo ALL
 ALGORITHMS = {
     "FCFS": FCFS,
     "SJF": SJF,
@@ -150,12 +171,18 @@ ALGORITHMS = {
     "PRIORITY": Priority,
     "EDF": EDF,
     "CFS": CFS,
-    "AGING": Aging,
+    "LOTERIA": Lottery,
 }
+ALIASES = {"FIFO": "FCFS", "AUTORAL": "LOTERIA"}
 
 
-def make_algorithm(name: str, quantum: int = 2) -> SchedulingAlgorithm:
-    key = name.upper()
+def make_algorithm(name: str, quantum: int = 2, granularity: int = 1, seed: int = 42) -> SchedulingAlgorithm:
+    key = ALIASES.get(name.upper(), name.upper())
     if key not in ALGORITHMS:
-        raise ValueError(f"Algoritmo desconhecido: {name}. Opções: {', '.join(ALGORITHMS)}")
+        opcoes = ", ".join(list(ALGORITHMS) + list(ALIASES))
+        raise ValueError(f"Algoritmo desconhecido: {name}. Opções: {opcoes} ou ALL")
+    if key == "CFS":
+        return CFS(quantum=quantum, granularity=granularity)
+    if key == "LOTERIA":
+        return Lottery(quantum=quantum, seed=seed)
     return ALGORITHMS[key](quantum=quantum)

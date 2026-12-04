@@ -1,7 +1,7 @@
 """Métricas individuais (tabela final) e globais (resumo)."""
 from dataclasses import dataclass
 
-from models import Process, Slot
+from models import Process, Result
 
 
 @dataclass
@@ -9,9 +9,9 @@ class IndividualMetric:
     pid: str
     arrival_time: int
     burst_time: int
-    deadline: int | None        # instante absoluto (chegada + deadline relativo)
+    deadline: int | None        # instante absoluto
     priority: int | None
-    start_time: int
+    start_time: int             # primeira vez que usou a CPU
     completion_time: int
     response_time: int          # início - chegada
     turnaround_time: int        # término - chegada  (é o "tempo de resposta")
@@ -27,38 +27,40 @@ class GlobalMetrics:
     lost_deadlines: int
     throughput: float           # processos concluídos por unidade de tempo
     total_time: int
-    idle_time: int              # CPU parada esperando chegadas
+    idle_time: int              # CPU parada sem ninguém pronto
     overhead_time: int          # tempo gasto em trocas de contexto
-    idle_percent: float         # (ociosa + sobrecarga) / total  (o PDF trata sobrecarga como CPU ociosa)
-    context_switches: int       # número de trocas de contexto (blocos de sobrecarga)
+    idle_percent: float         # só a CPU realmente ociosa
+    overhead_percent: float
+    idle_with_overhead_percent: float  # ociosa + sobrecarga (o enunciado trata sobrecarga como CPU ociosa)
+    preemptions: int            # vezes em que um processo saiu da CPU sem terminar (= trocas de contexto)
 
 
 def individual_metrics(finished: list[Process]) -> list[IndividualMetric]:
     table = []
     for p in sorted(finished, key=lambda p: (p.arrival_time, p.id)):
         turnaround = p.completion_time - p.arrival_time
-        dl = p.new_deadline
         table.append(IndividualMetric(
             pid=p.id,
             arrival_time=p.arrival_time,
             burst_time=p.burst_time,
-            deadline=dl,
+            deadline=p.deadline,
             priority=p.priority,
             start_time=p.start_time,
             completion_time=p.completion_time,
             response_time=p.start_time - p.arrival_time,
             turnaround_time=turnaround,
             waiting_time=turnaround - p.burst_time,
-            deadline_ok=None if dl is None else p.completion_time <= dl,
+            deadline_ok=None if p.deadline is None else p.completion_time <= p.deadline,
         ))
     return table
 
 
-def global_metrics(table: list[IndividualMetric], timeline: list[Slot], overhead: int) -> GlobalMetrics:
+def global_metrics(table: list[IndividualMetric], result: Result) -> GlobalMetrics:
     n = len(table)
-    total = len(timeline)
-    idle = sum(1 for s in timeline if s.kind == "idle")
-    over = sum(1 for s in timeline if s.kind == "overhead")
+    total = len(result.timeline)
+    idle = sum(1 for s in result.timeline if s.kind == "idle")
+    over = sum(1 for s in result.timeline if s.kind == "overhead")
+    pct = lambda x: 100.0 * x / total if total else 0.0
     return GlobalMetrics(
         average_turnaround_time=sum(m.turnaround_time for m in table) / n,
         average_waiting_time=sum(m.waiting_time for m in table) / n,
@@ -68,6 +70,8 @@ def global_metrics(table: list[IndividualMetric], timeline: list[Slot], overhead
         total_time=total,
         idle_time=idle,
         overhead_time=over,
-        idle_percent=100.0 * (idle + over) / total if total else 0.0,
-        context_switches=over // overhead if overhead else 0,
+        idle_percent=pct(idle),
+        overhead_percent=pct(over),
+        idle_with_overhead_percent=pct(idle + over),
+        preemptions=result.switches,
     )

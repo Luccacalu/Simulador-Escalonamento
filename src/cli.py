@@ -1,84 +1,111 @@
 """Linha de comando.
 
 Exemplo:
-  python main.py --alg CFS --input casos/caso1.json --gantt out/caso1.png --log out/caso1.log --seed 42 --delay 150
+  python main.py --alg LOTERIA --input casos/caso1.json --gantt out/caso1.png --log out/caso1.log --seed 42 --delay 150
   python main.py --alg ALL --input casos/caso1.json --gantt out/caso1.png      (roda todos e compara)
 """
 import argparse
 import os
-import random
 import sys
 import time
 
 from algorithms import ALGORITHMS, make_algorithm
 from simulator import simulate
 from metrics import individual_metrics, global_metrics
-from io_utils import load_input, format_table, format_summary, write_log, describe_slot
+from io_utils import (load_input, check_config, format_table, format_intervals, format_summary,
+                      format_comparison, timeline_lines, write_log)
 from gantt import draw_gantt
 
 
 def _with_suffix(path: str, alg: str) -> str:
     base, ext = os.path.splitext(path)
-    return f"{base}_{alg.lower()}{ext}"
+    return f"{base}_{alg}{ext}"
 
 
-def _ensure_dir(path: str | None) -> None:
-    if path and os.path.dirname(path):
+def _ensure_dir(path: str) -> None:
+    if os.path.dirname(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
 
 def run_one(cfg, alg_name, gantt, log, delay_ms, many):
-    alg = make_algorithm(alg_name, cfg.quantum)
-    timeline, finished = simulate(cfg.processes, alg, cfg.overhead)
-    table = individual_metrics(finished)
-    summary = global_metrics(table, timeline, cfg.overhead)
+    """Simula um algoritmo, imprime o relatório e grava Gantt/log. Devolve (nome, métricas globais)."""
+    alg = make_algorithm(alg_name, cfg.quantum, cfg.granularity, cfg.seed)
+    result = simulate(cfg.processes, alg, cfg.overhead)
+    table = individual_metrics(result.finished)
+    summary = global_metrics(table, result)
 
-    print(f"\n===== {alg.name} (quantum={cfg.quantum}, sobrecarga={cfg.overhead}) =====")
-    if delay_ms:  # modo passo a passo
-        for s in timeline:
-            print(describe_slot(s))
+    params = [f"quantum={cfg.quantum}", f"sobrecarga={cfg.overhead}"]
+    if alg.name == "CFS":
+        params.append(f"granularidade={cfg.granularity}")
+    if alg.name == "LOTERIA":
+        params.append(f"seed={cfg.seed}")
+    header = "  ".join(params)
+    report = "\n\n".join([f"=== {alg.name} ===\n{header}", format_table(table),
+                          format_intervals(result), format_summary(summary)])
+
+    if delay_ms:  # modo passo a passo: mostra cada evento com atraso, depois o relatório
+        print(f"\n=== {alg.name} (passo a passo) ===")
+        for line in timeline_lines(result, with_queue=True):
+            print(line, flush=True)
             time.sleep(delay_ms / 1000)
-    print(format_table(table))
-    print()
-    print(format_summary(summary))
+    print("\n" + report + "\n")
 
     if gantt:
         out = _with_suffix(gantt, alg.name) if many else gantt
         _ensure_dir(out)
-        draw_gantt(timeline, finished, f"Gantt - {alg.name}", out)
+        draw_gantt(result, f"Gantt - {alg.name} ({header.replace('  ', ', ')})", out)
         print(f"Gantt salvo em {out}")
     if log:
         out = _with_suffix(log, alg.name) if many else log
-        _ensure_dir(out)
-        write_log(out, alg.name, timeline, table, summary)
+        write_log(out, timeline_lines(result), report)
         print(f"Log salvo em {out}")
     return alg.name, summary
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="simso", description="Simulador de escalonamento de processos")
-    ap.add_argument("--alg", required=True, help=f"{' | '.join(ALGORITHMS)} | ALL")
+    ap.add_argument("--alg", required=True,
+                    help=" | ".join(ALGORITHMS) + " | ALL   (FIFO = FCFS, AUTORAL = LOTERIA)")
     ap.add_argument("--input", required=True, help="arquivo JSON de entrada")
-    ap.add_argument("--gantt", help="caminho do PNG do Gantt")
-    ap.add_argument("--log", help="caminho do arquivo de log")
-    ap.add_argument("--seed", type=int, help="semente (só importa no módulo bônus de memória virtual)")
-    ap.add_argument("--delay", type=int, default=0, help="atraso em ms entre eventos (modo passo a passo)")
-    args = ap.parse_args(argv)
+    ap.add_argument("--gantt", help="caminho do PNG do Gantt (com ALL vira caso_ALG.png)")
+    ap.add_argument("--log", help="caminho do arquivo de log (com ALL vira caso_ALG.log)")
+    ap.add_argument("--seed", type=int, help="semente do sorteio da LOTERIA (sobrescreve o JSON; padrão 42)")
+    ap.add_argument("--quantum", type=int, help="sobrescreve o quantum do JSON")
+    ap.add_argument("--overhead", type=int, help="sobrescreve sobrecarga_contexto do JSON")
+    ap.add_argument("--granularidade", type=int, help="sobrescreve a fatia granular do CFS (padrão 1)")
+    ap.add_argument("--delay", type=int, default=0,
+                    help="modo passo a passo: atraso em ms entre eventos (ex.: 150)")
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
 
     try:
         cfg = load_input(args.input)
-        random.seed(args.seed if args.seed is not None else cfg.seed)
-        names = list(ALGORITHMS) if args.alg.upper() == "ALL" else [args.alg.upper()]
-        results = [run_one(cfg, n, args.gantt, args.log, args.delay, many=len(names) > 1) for n in names]
-    except (ValueError, KeyError, FileNotFoundError) as e:
+        for attr, value in (("quantum", args.quantum), ("overhead", args.overhead),
+                            ("granularity", args.granularidade), ("seed", args.seed)):
+            if value is not None:
+                setattr(cfg, attr, value)
+        check_config(cfg)
+    except (OSError, ValueError, KeyError, TypeError) as e:  # JSON inválido também é ValueError
         print(f"Erro: {e}", file=sys.stderr)
         return 1
 
-    if len(results) > 1:
-        print("\n===== COMPARAÇÃO =====")
-        print(f"{'alg':9}{'turnaround':>11}{'espera':>9}{'resposta':>10}{'deadl.perd':>11}{'throughput':>11}{'ociosa%':>9}{'trocas':>8}")
-        for name, g in results:
-            print(f"{name:9}{g.average_turnaround_time:11.2f}{g.average_waiting_time:9.2f}"
-                    f"{g.average_response_time:10.2f}{g.lost_deadlines:11d}{g.throughput:11.4f}"
-                    f"{g.idle_percent:9.1f}{g.context_switches:8d}")
+    names = list(ALGORITHMS) if args.alg.upper() == "ALL" else [args.alg.upper()]
+    many = len(names) > 1
+    results = []
+    for n in names:
+        try:
+            results.append(run_one(cfg, n, args.gantt, args.log, args.delay, many))
+        except (OSError, ValueError) as e:
+            if not many:
+                print(f"Erro: {e}", file=sys.stderr)
+                return 1
+            print(f"Aviso: {n} ignorado ({e})", file=sys.stderr)  # ALL segue com os demais
+
+    if not results:
+        return 1
+    if many:
+        print("=== COMPARAÇÃO ===\n" + format_comparison(results))
     return 0

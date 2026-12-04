@@ -1,13 +1,12 @@
-"""Modelos de dados do simulador: Process (processo) e Slot (1 unidade de tempo na linha do tempo)."""
+"""Modelos de dados do simulador: Process, Slot e Result."""
 from dataclasses import dataclass, field
 
 
-@dataclass
+@dataclass(eq=False)
 class Process:
     """Um processo. Os campos de entrada vêm do JSON; o resto é preenchido pela simulação.
 
-    deadline é RELATIVO à chegada:
-    o instante limite absoluto é `new_deadline = arrival_time + deadline`.
+    `deadline` é sempre o instante ABSOLUTO limite (o loader converte se o JSON for relativo).
     """
     id: str
     arrival_time: int
@@ -19,21 +18,14 @@ class Process:
     remaining_time: int = field(init=False)
     start_time: int | None = field(init=False, default=None)
     completion_time: int | None = field(init=False, default=None)
-    vruntime: float = field(init=False, default=0.0)
+    vruntime: float = field(init=False, default=0.0)       # usado só pelo CFS
 
     def __post_init__(self) -> None:
         if self.burst_time <= 0:
-            raise ValueError(f"{self.id}: burst_time deve ser > 0")
+            raise ValueError(f"{self.id}: execucao deve ser > 0")
         if self.arrival_time < 0:
-            raise ValueError(f"{self.id}: arrival_time deve ser >= 0")
+            raise ValueError(f"{self.id}: chegada deve ser >= 0")
         self.remaining_time = self.burst_time
-
-    @property
-    def new_deadline(self) -> int | None:
-        """Instante absoluto do deadline (chegada + deadline relativo)."""
-        if self.deadline is None:
-            return None
-        return self.arrival_time + self.deadline
 
     def clone(self) -> "Process":
         """Cópia limpa (sem estado de simulação) para rodar outro algoritmo."""
@@ -42,11 +34,15 @@ class Process:
 
 @dataclass(frozen=True)
 class Slot:
-    """O que a CPU fez durante [t, t+1).
-
-    kind: 'exec' (executando pid), 'overhead' (troca de contexto; pid = processo que saiu)
-    ou 'idle' (CPU parada esperando chegada; pid = None).
-    """
     t: int
     kind: str
     pid: str | None
+    ready: tuple = ()
+
+
+@dataclass
+class Result:
+    """Tudo o que uma simulação produz."""
+    timeline: list      # list[Slot], 1 por u.t.
+    finished: list      # list[Process], com início/término preenchidos
+    switches: int       # preempções = trocas de contexto

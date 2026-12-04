@@ -1,75 +1,86 @@
-"""Gráfico de Gantt (matplotlib): uma linha por processo.
+"""Gráfico de Gantt (matplotlib): uma linha por processo; o título mostra o turnaround médio.
 
 Cores:
     verde    -> execução
-    vermelho -> sobrecarga de contexto (desenhada na linha do processo que saiu da CPU)
+    vermelho -> sobrecarga de contexto
     cinza    -> execução que ocorreu depois do deadline (estouro)
-    linha vertical preta -> deadline absoluto (chegada + deadline) do processo
-    Faixa amarela clara no fundo -> CPU ociosa.
+    linha vertical preta -> deadline absoluto do processo
+    amarelo  -> processo pronto, esperando a CPU
+    faixa azul clara no fundo -> CPU ociosa
 """
 import matplotlib
 
-matplotlib.use("Agg")  # sem janela: só gera o arquivo
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
 
-from models import Process, Slot
+from models import Result
 
-GREEN, RED, GRAY, YELLOW, IDLE = "#2e9e4f", "#d64545", "#8c8c8c", "#f5c518", "#e3e8f0"
+GREEN, RED, GRAY, YELLOW = "#2e9e4f", "#d64545", "#8c8c8c", "#f5c518"
+IDLE = "#c9d6ea"
 
 
-def draw_gantt(timeline: list[Slot], processes: list[Process], title: str, path: str) -> None:
-    order = sorted(processes, key=lambda p: (p.arrival_time, p.id))
+def draw_gantt(result: Result, title: str, path: str) -> None:
+    order = sorted(result.finished, key=lambda p: (p.arrival_time, p.id))
     row = {p.id: i for i, p in enumerate(order)}
     by_id = {p.id: p for p in order}
-    total = len(timeline)
+    total = len(result.timeline)
+    span = max(total, max((p.deadline or 0) for p in order))
 
-    fig, ax = plt.subplots(figsize=(max(8.0, total * 0.32), 1.0 + 0.7 * len(order)))
+    fig_w = min(26.0, max(8.0, span * 0.32))
+    fig_h = 2.0 + 0.6 * len(order)
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
 
-    for s in timeline:
+    # CPU ociosa (fundo), execução e sobrecarga
+    for s in result.timeline:
         if s.kind == "idle":
             ax.axvspan(s.t, s.t + 1, color=IDLE, zorder=0)
             continue
-        y = row[s.pid]
         if s.kind == "overhead":
             color = RED
         else:
-            dl = by_id[s.pid].new_deadline
-            color = GRAY if dl is not None and s.t + 1 > dl else GREEN
-        ax.barh(y, 1, left=s.t, height=0.6, color=color, edgecolor="white", linewidth=0.6, zorder=2)
+            dl = by_id[s.pid].deadline
+            color = GRAY if dl is not None and s.t >= dl else GREEN
+        ax.barh(row[s.pid], 1, left=s.t, height=0.6, color=color, edgecolor="white",
+                linewidth=0.6, zorder=2)
 
-    # espera: processo já chegou, ainda não terminou e não está executando nem em sobrecarga
-    busy = {(s.pid, s.t) for s in timeline if s.kind in ("exec", "overhead")}
+    # espera: já chegou, ainda não terminou e não está executando nem em sobrecarga
+    busy = {(s.pid, s.t) for s in result.timeline if s.kind in ("exec", "overhead")}
     for p in order:
         for t in range(p.arrival_time, p.completion_time):
             if (p.id, t) not in busy:
-                ax.barh(row[p.id], 1, left=t, height=0.6, color=YELLOW, edgecolor="white", linewidth=0.6, zorder=2)
+                ax.barh(row[p.id], 1, left=t, height=0.6, color=YELLOW, edgecolor="white",
+                        linewidth=0.6, zorder=2)
 
+    # deadline
     for p in order:
-        if p.new_deadline is not None:
+        if p.deadline is not None:
             y = row[p.id]
-            ax.plot([p.new_deadline, p.new_deadline], [y - 0.42, y + 0.42], color="black", linewidth=1.8, zorder=3)
+            ax.plot([p.deadline, p.deadline], [y - 0.42, y + 0.42], color="black", linewidth=1.8, zorder=3)
 
     ax.set_yticks(range(len(order)))
     ax.set_yticklabels([p.id for p in order])
     ax.invert_yaxis()
-    ax.set_xlim(0, max(total, max((p.new_deadline or 0) for p in order)) + 0.5)
-    ax.set_xticks(range(0, int(ax.get_xlim()[1]) + 1, 2))
+    ax.set_xlim(0, span + 0.5)
+    ax.set_xticks(range(0, span + 1, 1 if span <= 40 else 2 if span <= 80 else 5))
     ax.set_xlabel("tempo (u.t.)")
-    ax.set_title(title)
+    avg = sum(p.completion_time - p.arrival_time for p in order) / len(order)
+    ax.set_title(f"{title}\nTurnaround médio = {avg:.2f} u.t.")
     ax.grid(axis="x", linestyle=":", alpha=0.4, zorder=1)
-    ax.legend(
-        handles=[
-            Patch(color=GREEN, label="execução"),
-            Patch(color=RED, label="sobrecarga de contexto"),
-            Patch(color=GRAY, label="estouro de deadline"),
-            Patch(color=IDLE, label="CPU ociosa"),
-            Patch(color=YELLOW, label="espera"),
-            Line2D([0], [0], color="black", linewidth=2, label="deadline"),
-        ],
-        loc="upper center", bbox_to_anchor=(0.5, -0.5 if len(order) <= 3 else -0.25), ncol=5, frameon=False,
-    )
-    fig.tight_layout()
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+
+    handles = [
+        Patch(color=GREEN, label="execução"),
+        Patch(color=RED, label="sobrecarga de contexto"),
+        Patch(color=GRAY, label="estouro de deadline"),
+        Patch(color=YELLOW, label="espera (pronto)"),
+        Patch(color=IDLE, label="CPU ociosa"),
+        Line2D([0], [0], color="black", linewidth=2, label="deadline (absoluto)"),
+    ]
+    ncol = 4
+    legend_rows = -(-len(handles) // ncol)
+    bottom = (0.35 * legend_rows + 0.15) / fig_h
+    fig.legend(handles=handles, loc="lower center", ncol=ncol, frameon=False)
+    fig.tight_layout(rect=(0, bottom, 1, 1))
+    fig.savefig(path, dpi=150)
     plt.close(fig)
