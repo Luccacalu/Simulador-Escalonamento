@@ -17,7 +17,7 @@ class Config:
     granularity: int = 1    # CFS: fatia granular, em u.t.
 
 
-# ----------------------------------------------------------------------------- entrada
+# --- entrada
 
 def _int(value, name: str, minimum: int | None = None) -> int:
     """Garante que `value` é inteiro (bool não vale) e, se pedido, >= minimum."""
@@ -69,11 +69,7 @@ def _ler_processo(d, relative: bool) -> Process:
 def load_input(path: str) -> Config:
     """Lê o JSON no formato do enunciado (chegada, execucao, deadline, prioridade).
 
-    Campos do bônus de memória virtual (`custo_disco`, `num_paginas`) são aceitos e ignorados.
-
-    O `deadline` do JSON é RELATIVO à chegada (padrão da disciplina): o prazo absoluto é
-    chegada + deadline, e a conversão é feita aqui. Com `"deadline_relativo": false` o valor do
-    JSON já é o instante absoluto e não é alterado.
+    Campos de memória (`custo_disco`, `num_paginas`) são aceitos e ignorados.
     """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -99,7 +95,7 @@ def load_input(path: str) -> Config:
     ))
 
 
-# ----------------------------------------------------------------------------- saída
+# ---- saída
 
 def describe_slot(s, with_queue: bool = False) -> str:
     """Uma linha de log para 1 u.t. (com a fila de prontos, no modo passo a passo)."""

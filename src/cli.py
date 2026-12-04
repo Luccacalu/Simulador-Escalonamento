@@ -1,9 +1,4 @@
-"""Linha de comando.
-
-Exemplo:
-  python main.py --alg LOTERIA --input casos/caso1.json --gantt out/caso1.png --log out/caso1.log --seed 42 --delay 150
-  python main.py --alg ALL --input casos/caso1.json --gantt out/caso1.png      (roda todos e compara)
-"""
+"""Linha de comando."""
 import argparse
 import os
 import sys

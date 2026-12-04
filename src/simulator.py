@@ -13,8 +13,7 @@ def simulate(inputs, nome, quantum=2, overhead=0, granularity=1, seed=42) -> Res
     Regras de sobrecarga de contexto:
       - quando um processo termina, ou no primeiro despacho, não há sobrecarga;
       - FCFS e SJF rodam até o fim, então nunca pagam;
-      - RR, PRIORITY, EDF e LOTERIA pagam ao fim de TODO quantum em que o processo não terminou,
-        mesmo que ele continue executando logo em seguida;
+      - RR, PRIORITY, EDF e LOTERIA pagam ao fim de todo quantum em que o processo não terminou, mesmo que ele continue executando logo em seguida;
       - CFS só paga quando o processo que vai executar é diferente do atual.
 
     Ordem de entrada na fila de prontos (quando um processo não termina o quantum):
